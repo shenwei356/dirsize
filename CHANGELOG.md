@@ -4,6 +4,7 @@
 
 - Add repeatable `-e` to exclude files and directory trees by name, path, or glob. Name patterns match at any depth (e.g. `-e '.*'` skips hidden entries). Use `-e ./name` to exclude only that path.
 - Add `-H` to list immediate hidden directories and count their contents.
+- Add `-A` to count only logical file and link sizes, and `-D` to count allocated filesystem space on Linux, macOS, FreeBSD, and OpenBSD.
 - Count symbolic links themselves by default. Use `-L` to follow their targets.
 - Count files even when their contents cannot be read.
 - Add `-V` to print the version.

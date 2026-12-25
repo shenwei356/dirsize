@@ -238,6 +238,12 @@ func TestFolderSizeSymbolicLinks(t *testing.T) {
 		}
 	}
 
+	apparent := sizeScanner{measure: apparentEntrySize}
+	size, items, err = apparent.folderSize(root, true, "")
+	if want := wantDefaultSize - lstatSize(t, root); err != nil || size != want || len(items) != len(links) {
+		t.Fatalf("apparent scan: got size %d, items %v, error %v; want size %d and %d items", size, items, err, want, len(links))
+	}
+
 	directoryLink := filepath.Join(root, "directory")
 	input := directoryLink + string(filepath.Separator)
 	size, items, err = FolderSize(input, true)
@@ -257,6 +263,12 @@ func TestFolderSizeSymbolicLinks(t *testing.T) {
 	wantTotal := lstatSize(t, root) + wantDir.Value + wantFile.Value
 	if err != nil || size != wantTotal || len(items) != 2 || items[0] != wantDir || items[1] != wantFile {
 		t.Fatalf("follow scan: got size %d, items %v, error %v; want size %d and items %v", size, items, err, wantTotal, []Item{wantDir, wantFile})
+	}
+	apparent.followLinks = true
+	size, items, err = apparent.folderSize(root, true, "")
+	wantApparentDir := Item{"directory", wantFile.Value, true}
+	if err != nil || size != 2*wantFile.Value || len(items) != 2 || items[0] != wantApparentDir || items[1] != wantFile {
+		t.Fatalf("apparent follow scan: got size %d, items %v, error %v; want size %d and items %v", size, items, err, 2*wantFile.Value, []Item{wantApparentDir, wantFile})
 	}
 
 	if err := scanner.excluded.add(filepath.Join(directoryLink, "file")); err != nil {

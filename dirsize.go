@@ -27,6 +27,8 @@ var (
 	sortBySize     bool
 	sortReverse    bool
 	base1000       bool
+	apparentSize   bool // Count logical sizes of regular files and symbolic links.
+	diskUsage      bool // Count bytes allocated in filesystem blocks.
 	followLinks    bool
 	hiddenDirsOnly bool // Limit directory listings to immediate hidden subdirectories.
 	showVersion    bool
@@ -39,6 +41,8 @@ func init() {
 	flag.BoolVar(&sortBySize, "s", true, "sort by Size.")
 	flag.BoolVar(&sortReverse, "r", false, "reverse order while sorting.")
 	flag.BoolVar(&base1000, "k", false, "use base 1000 instead of 1024")
+	flag.BoolVar(&apparentSize, "A", false, "count logical sizes of regular files and symbolic links only (default also counts directory sizes)")
+	flag.BoolVar(&diskUsage, "D", false, "count bytes allocated in filesystem blocks (Linux, macOS, FreeBSD, OpenBSD)")
 	flag.BoolVar(&showVersion, "V", false, "print the version and exit")
 	flag.BoolVar(&followLinks, "L", false, "follow symbolic links to files and directories (default: count only the link itself)")
 	flag.Func("e", "exclude a name or path `pattern` (repeatable, names match at any depth, e.g. -e '.*' skips hidden entries)", excluded.add)
@@ -68,6 +72,22 @@ func main() {
 		fmt.Println("dirsize", version)
 		return
 	}
+	if apparentSize && diskUsage {
+		fmt.Fprintln(os.Stderr, "dirsize: -A and -D are mutually exclusive")
+		os.Exit(2)
+	}
+	var measure func(os.FileInfo) int64
+	if apparentSize {
+		measure = apparentEntrySize
+	}
+	if diskUsage {
+		var err error
+		measure, err = diskUsageMeasure()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "dirsize:", err)
+			os.Exit(2)
+		}
+	}
 	dirs := flag.Args()
 	if len(dirs) == 0 {
 		dirs = append(dirs, "./")
@@ -78,7 +98,7 @@ func main() {
 		f = Bytes
 	}
 
-	scanner := sizeScanner{excluded: excluded, followLinks: followLinks, hiddenDirsOnly: hiddenDirsOnly}
+	scanner := sizeScanner{excluded: excluded, followLinks: followLinks, hiddenDirsOnly: hiddenDirsOnly, measure: measure}
 	for _, arg := range dirs {
 		if strings.HasPrefix(arg, "-") {
 			continue
@@ -236,11 +256,21 @@ func matchesGlob(patterns []string, value string) bool {
 	return false
 }
 
-// sizeScanner controls entry selection and symbolic-link traversal.
+// sizeScanner controls entry selection, measurement, and symbolic-link traversal.
 type sizeScanner struct {
 	excluded       exclusions
 	followLinks    bool
-	hiddenDirsOnly bool // Filter immediate entries while collecting the listing.
+	hiddenDirsOnly bool                    // Filter immediate entries while collecting the listing.
+	measure        func(os.FileInfo) int64 // Optional alternative to the entry's reported size.
+}
+
+// apparentEntrySize counts logical file and link sizes, as in GNU du --apparent-size.
+func apparentEntrySize(file os.FileInfo) int64 {
+	mode := file.Mode()
+	if mode.IsRegular() || mode&os.ModeSymlink != 0 {
+		return file.Size()
+	}
+	return 0
 }
 
 // FolderSize returns the total and optionally the immediate entries of a path.
@@ -291,8 +321,12 @@ func (scanner sizeScanner) scan(path, absolutePath string, file os.FileInfo, lis
 		}
 		file = target
 	}
+	size := file.Size()
+	if scanner.measure != nil {
+		size = scanner.measure(file)
+	}
 	if !file.IsDir() {
-		return file.Size(), false, nil
+		return size, false, nil
 	}
 
 	if scanner.followLinks {
@@ -318,7 +352,6 @@ func (scanner sizeScanner) scan(path, absolutePath string, file os.FileInfo, lis
 	excludedNames := scanner.excluded.byParent[absolutePath]
 	hasPathGlobs := scanner.excluded.hasPathGlobs()
 	hiddenDirsOnly := scanner.hiddenDirsOnly && listing != nil
-	size := file.Size()
 	for _, entry := range entries {
 		name := entry.Name()
 		if hiddenDirsOnly && (!strings.HasPrefix(name, ".") ||

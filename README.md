@@ -25,6 +25,8 @@ dirsize (v1.3.0)
 Usage: dirsize [OPTION...] [DIR...]
 
 Options:
+  -A    count logical sizes of regular files and symbolic links only (default also counts directory sizes)
+  -D    count bytes allocated in filesystem blocks (Linux, macOS, FreeBSD, OpenBSD)
   -H    list only immediate hidden directories and count their contents
   -L    follow symbolic links to files and directories (default: count only the link itself)
   -V    print the version and exit
@@ -43,6 +45,22 @@ Author: Wei Shen (shenwei356@gmail.com)
 
 Place options before directory paths. With no paths, `dirsize` scans the
 current directory.
+
+### Choose how sizes are measured
+
+By default, `dirsize` sums the sizes reported for entries, including each
+directory's own size (`st_size`). With `-A`, it still scans directories
+recursively and counts only the logical sizes of regular files and symbolic links.
+
+```bash
+dirsize -A "$HOME"  # Logical sizes of regular files and symbolic links
+dirsize -D "$HOME"  # Allocated space reported by the filesystem
+```
+
+Choose one size mode at a time. `-D` is available on Linux, macOS,
+FreeBSD, and OpenBSD. Each hard-linked path is counted separately in both modes.
+To compare exact byte totals with GNU `du`, use `du -sbl` for
+`-A` or `du -sl -B1` for `-D`.
 
 ### List only hidden directories
 
