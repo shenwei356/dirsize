@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -23,7 +24,8 @@ var (
 	sortBySize     bool
 	sortReverse    bool
 	base1000       bool
-	excluded       = make(excludedPaths)
+	followLinks    bool
+	excluded       exclusions
 )
 
 // Register options and usage.
@@ -32,7 +34,8 @@ func init() {
 	flag.BoolVar(&sortBySize, "s", true, "sort by Size.")
 	flag.BoolVar(&sortReverse, "r", false, "reverse order while sorting.")
 	flag.BoolVar(&base1000, "k", false, "use base 1000 instead of 1024")
-	flag.Func("e", "exclude `path` and its descendants, relative to the working directory (repeatable)", excluded.add)
+	flag.BoolVar(&followLinks, "L", false, "follow symbolic links to files and directories (default: count only the link itself)")
+	flag.Func("e", "exclude a path or shell `glob` and its descendants (repeatable)", excluded.add)
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, `
 dirsize (v1.3.0)
@@ -43,6 +46,7 @@ Usage: dirsize [OPTION...] [DIR...]
 `)
 		fmt.Fprintln(os.Stderr, "Options:")
 		flag.PrintDefaults()
+		fmt.Fprintln(os.Stderr, "\nHard-linked files are counted once per path.")
 		fmt.Fprintf(os.Stderr, `
   Site: https://github.com/shenwei356/dirsize
 Author: Wei Shen (shenwei356@gmail.com)
@@ -63,31 +67,27 @@ func main() {
 		f = Bytes
 	}
 
+	scanner := sizeScanner{excluded: excluded, followLinks: followLinks}
 	for _, arg := range dirs {
 		if strings.HasPrefix(arg, "-") {
 			continue
 		}
 		var absoluteDir string
-		if len(excluded) > 0 {
+		if !excluded.empty() {
 			var err error
 			absoluteDir, err = filepath.Abs(arg)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				continue
 			}
-			if excluded.covers(absoluteDir) {
+			if excluded.covers(arg, absoluteDir) {
 				continue
 			}
 		}
-		// Check file existence
-		_, err := os.Stat(arg)
+		size, info, err := scanner.folderSize(arg, true, absoluteDir)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			continue
-		}
-		size, info, err := excluded.folderSize(arg, true, absoluteDir)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
 		}
 		// reverse order while sorting
 		if !sortReverse {
@@ -117,31 +117,78 @@ func main() {
 
 var blue = color.New(color.FgBlue).SprintFunc()
 
-// excludedPaths groups excluded basenames by their cleaned absolute parent paths.
-type excludedPaths map[string]map[string]struct{}
+// exclusions keeps exact paths separate from globs to make exact lookups cheap.
+type exclusions struct {
+	byParent      map[string]map[string]struct{}
+	names         []string
+	absoluteGlobs []string
+	relativeGlobs []string
+	workingDir    string // Base for relative path globs.
+}
 
-// add registers one path from the command line.
-func (paths excludedPaths) add(path string) error {
-	if path == "" {
+func (rules exclusions) empty() bool {
+	return len(rules.byParent) == 0 && len(rules.names) == 0 && !rules.hasPathGlobs()
+}
+
+func (rules exclusions) hasPathGlobs() bool {
+	return len(rules.absoluteGlobs) > 0 || len(rules.relativeGlobs) > 0
+}
+
+// add registers an exact path or shell glob from the command line.
+func (rules *exclusions) add(value string) error {
+	if value == "" {
 		return errors.New("empty exclusion path")
 	}
-	absolutePath, err := filepath.Abs(path)
+	pattern := filepath.ToSlash(value)
+	if strings.ContainsAny(pattern, `*?[\`) {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return fmt.Errorf("invalid exclusion glob %q: %w", value, err)
+		}
+		if !strings.Contains(pattern, "/") && filepath.VolumeName(value) == "" {
+			rules.names = append(rules.names, pattern)
+		} else if filepath.VolumeName(value) != "" || strings.HasPrefix(pattern, "/") {
+			absolutePath, err := filepath.Abs(value)
+			if err != nil {
+				return err
+			}
+			rules.absoluteGlobs = append(rules.absoluteGlobs, filepath.ToSlash(absolutePath))
+		} else {
+			if rules.workingDir == "" {
+				cwd, err := os.Getwd()
+				if err != nil {
+					return err
+				}
+				rules.workingDir = cwd
+			}
+			rules.relativeGlobs = append(rules.relativeGlobs, filepath.ToSlash(filepath.Clean(value)))
+		}
+		return nil
+	}
+
+	absolutePath, err := filepath.Abs(value)
 	if err != nil {
 		return err
 	}
 	parent := filepath.Dir(absolutePath)
-	if paths[parent] == nil {
-		paths[parent] = make(map[string]struct{})
+	if rules.byParent == nil {
+		rules.byParent = make(map[string]map[string]struct{})
 	}
-	paths[parent][filepath.Base(absolutePath)] = struct{}{}
+	if rules.byParent[parent] == nil {
+		rules.byParent[parent] = make(map[string]struct{})
+	}
+	rules.byParent[parent][filepath.Base(absolutePath)] = struct{}{}
 	return nil
 }
 
-// covers reports whether an explicit input or one of its ancestors is excluded.
-func (paths excludedPaths) covers(absolutePath string) bool {
+// covers checks the input name and any path exclusions covering the input.
+func (rules exclusions) covers(input, absolutePath string) bool {
+	// Name globs only match entries within the requested scan.
+	if matchesGlob(rules.names, filepath.Base(input)) {
+		return true
+	}
 	for {
 		parent := filepath.Dir(absolutePath)
-		if _, ok := paths[parent][filepath.Base(absolutePath)]; ok {
+		if _, ok := rules.byParent[parent][filepath.Base(absolutePath)]; ok || rules.matchesPath(absolutePath) {
 			return true
 		}
 		if parent == absolutePath {
@@ -151,127 +198,144 @@ func (paths excludedPaths) covers(absolutePath string) bool {
 	}
 }
 
-// FolderSize gets total size of files in a directory,
-// and stores the sizes of first level
-// directories and files in a key-value list.
-func FolderSize(dirname string, firstLevel bool) (int64, []Item, error) {
-	return excludedPaths(nil).folderSize(dirname, firstLevel, "")
+// matchesPath compares an absolute entry path against the path globs.
+func (rules exclusions) matchesPath(absolutePath string) bool {
+	if len(rules.absoluteGlobs) > 0 && matchesGlob(rules.absoluteGlobs, filepath.ToSlash(absolutePath)) {
+		return true
+	}
+	if len(rules.relativeGlobs) > 0 {
+		relativePath, err := filepath.Rel(rules.workingDir, absolutePath)
+		return err == nil && matchesGlob(rules.relativeGlobs, filepath.ToSlash(relativePath))
+	}
+	return false
 }
 
-// folderSize walks a root that has already been checked against the exclusions.
-func (paths excludedPaths) folderSize(dirname string, firstLevel bool, absoluteDir string) (int64, []Item, error) {
-	var size int64 = 0
-	var info []Item
+// matchesGlob reports whether one of the validated patterns matches the value.
+func matchesGlob(patterns []string, value string) bool {
+	for _, pattern := range patterns {
+		match, _ := path.Match(pattern, value)
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+// sizeScanner controls path exclusions and symbolic-link traversal.
+type sizeScanner struct {
+	excluded    exclusions
+	followLinks bool
+}
+
+// FolderSize returns the total and optionally the immediate entries of a path.
+func FolderSize(dirname string, firstLevel bool) (int64, []Item, error) {
+	return (sizeScanner{}).folderSize(dirname, firstLevel, "")
+}
+
+// folderSize measures an input that has already been checked against exclusions.
+func (scanner sizeScanner) folderSize(name string, firstLevel bool, absolutePath string) (int64, []Item, error) {
+	path := name
+	if !scanner.followLinks {
+		// Inspect the link itself even when the input has trailing separators.
+		for minLength := len(filepath.VolumeName(path)) + 1; len(path) > minLength && os.IsPathSeparator(path[len(path)-1]); {
+			path = path[:len(path)-1]
+		}
+	}
+	file, err := os.Lstat(path)
+	if err == nil && path != name && !file.IsDir() && file.Mode()&os.ModeSymlink == 0 {
+		// Keep the OS error for a trailing separator on an ordinary file.
+		file, err = os.Lstat(name)
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+
+	var items []Item
+	var listing *[]Item
 	if firstLevel {
-		info = make([]Item, 0, 128)
+		items = make([]Item, 0, 128)
+		listing = &items
 	}
-
-	// Check the read permission
-	f, err := os.Open(dirname)
-	if err != nil {
-		// open-permission-denied file or directory
-		return 0, nil, err
-	}
-	defer f.Close()
-
-	// read info
-	fi, err := f.Stat()
+	size, isDir, err := scanner.scan(path, absolutePath, file, listing, nil)
 	if err != nil {
 		return 0, nil, err
 	}
+	if firstLevel && !isDir {
+		items = append(items, Item{name, size, false})
+	}
+	return size, items, nil
+}
 
-	// size
-	size1 := fi.Size()
-
-	// it's a file
-	if !fi.IsDir() {
-		if firstLevel {
-			info = append(info, Item{dirname, size1, false})
+// scan measures an entry and fills listing only for the requested directory.
+func (scanner sizeScanner) scan(path, absolutePath string, file os.FileInfo, listing *[]Item, ancestors []os.FileInfo) (int64, bool, error) {
+	if scanner.followLinks && file.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Stat(path)
+		if err != nil {
+			return 0, false, err
 		}
-		return size1, info, nil
+		file = target
+	}
+	if !file.IsDir() {
+		return file.Size(), false, nil
 	}
 
-	// it's a directory
-	files, err := os.ReadDir(dirname)
+	if scanner.followLinks {
+		for _, ancestor := range ancestors {
+			if os.SameFile(ancestor, file) {
+				return 0, true, fmt.Errorf("directory cycle skipped: %s", path)
+			}
+		}
+		// Track just the active branch so other paths can visit the same target.
+		ancestors = append(ancestors, file)
+	}
+
+	entries, err := os.ReadDir(path)
 	if err != nil {
-		return 0, nil, errors.New("read directory error: " + dirname)
+		return 0, true, err
 	}
 
-	// Look up exclusions for this directory once, then compare entry names.
-	excludedNames := paths[absoluteDir]
-	for _, file := range files {
-		name := file.Name()
-		if name == "." || name == ".." {
+	// Preserve the input spelling for I/O, including any symlink followed by "..".
+	prefix := path
+	if !os.IsPathSeparator(path[len(path)-1]) && !(len(path) == 2 && filepath.VolumeName(path) == path) {
+		prefix += string(os.PathSeparator)
+	}
+	excludedNames := scanner.excluded.byParent[absolutePath]
+	hasPathGlobs := scanner.excluded.hasPathGlobs()
+	size := file.Size()
+	for _, entry := range entries {
+		name := entry.Name()
+		if _, ok := excludedNames[name]; ok || matchesGlob(scanner.excluded.names, name) {
 			continue
 		}
-		if _, ok := excludedNames[name]; ok {
+		var absoluteChild string
+		if hasPathGlobs {
+			absoluteChild = filepath.Join(absolutePath, name)
+			if scanner.excluded.matchesPath(absoluteChild) {
+				continue
+			}
+		}
+
+		childPath := prefix + name
+		child, err := entry.Info()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			continue
 		}
-		fileFullPath := filepath.Join(dirname, name)
-
-		// file or dir judgement could reduce the compute complexity
-		// file is not worthing call FolderSize
-		if file.IsDir() {
-			var absoluteChild string
-			if absoluteDir != "" {
-				absoluteChild = filepath.Join(absoluteDir, name)
-			}
-			size1, _, err := paths.folderSize(fileFullPath, false, absoluteChild)
-			if err != nil {
-				// skip this directory
-				fmt.Fprintf(os.Stderr, "read permission denied (dir): %s\n", fileFullPath)
-				continue
-			}
-			size += size1
-			if firstLevel {
-				info = append(info, Item{name, size1, true})
-			}
-		} else {
-			mode := file.Type().Perm()
-			// ignore pipe file
-			if strings.HasPrefix(mode.String(), "p") {
-				fmt.Fprintf(os.Stderr, "pipe file ignored: %s\n", fileFullPath)
-				continue
-			}
-			// Check the read permission
-			// DO NOT use ioutil.ReadFile, which will exhaust the RAM!!!!
-			f2, err := os.Open(fileFullPath)
-
-			if err != nil {
-				if os.IsPermission(err) {
-					recover()
-					// open-permission-denied file
-					fmt.Fprintf(os.Stderr, "read permission denied (file): %s\n", fileFullPath)
-				} else {
-					// other errors, e.g., invalid argument for special files
-					fmt.Fprintf(os.Stderr, "error opening file: %s: %v\n", fileFullPath, err)
-				}
-				continue
-			}
-
-			fi, err := f2.Stat()
-			if err != nil {
-				// skip this file if stat fails (e.g., invalid argument for special files)
-				fmt.Fprintf(os.Stderr, "error stating file: %s: %v\n", fileFullPath, err)
-				f2.Close()
-				continue
-			}
-
-			size1 := fi.Size()
-			size += size1
-			if firstLevel {
-				info = append(info, Item{name, size1, false})
-			}
-
-			// to avoid panic "open two many file"
-			// defer f2.Close() did not seccess due to "nil pointer err"
-			f2.Close()
-
+		if !hasPathGlobs && absolutePath != "" && (child.IsDir() || scanner.followLinks && child.Mode()&os.ModeSymlink != 0) {
+			absoluteChild = filepath.Join(absolutePath, name)
+		}
+		childSize, childIsDir, err := scanner.scan(childPath, absoluteChild, child, nil, ancestors)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			continue
+		}
+		size += childSize
+		if listing != nil {
+			*listing = append(*listing, Item{name, childSize, childIsDir})
 		}
 	}
 
-	size += size1 // add the size of the directory
-	return size, info, nil
+	return size, true, nil
 }
 
 // Item records a file and its size
