@@ -1,15 +1,11 @@
 # Changelog
 
-## v1.4.0 (2026-12-25)
-
-- Match bare `-e` names at any depth. Prefix a relative path with `./` to exclude only that path.
-- Add `-V` to print the version and exit.
-
 ## v1.3.0 (2026-12-25)
 
-- Add repeatable `-e` to exclude files and directory trees by path or shell glob.
-- Count symbolic links themselves by default. Use `-L` to follow file and directory targets.
-- Count files using filesystem metadata even when their contents cannot be opened for reading.
+- Add repeatable `-e` to exclude files and directory trees by name, path, or glob. Name patterns match at any depth (e.g. `-e '.*'` skips hidden entries). Use `-e ./name` to exclude only that path.
+- Count symbolic links themselves by default. Use `-L` to follow their targets.
+- Count files even when their contents cannot be read.
+- Add `-V` to print the version.
 
 ## v1.2.2 (2026-09-12)
 

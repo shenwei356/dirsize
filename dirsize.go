@@ -20,7 +20,7 @@ import (
 )
 
 // version is the version shown in command help and by -V.
-const version = "1.4.0"
+const version = "1.3.0"
 
 var (
 	sortByAlphabet bool
@@ -40,7 +40,7 @@ func init() {
 	flag.BoolVar(&base1000, "k", false, "use base 1000 instead of 1024")
 	flag.BoolVar(&showVersion, "V", false, "print the version and exit")
 	flag.BoolVar(&followLinks, "L", false, "follow symbolic links to files and directories (default: count only the link itself)")
-	flag.Func("e", "exclude a name or path `pattern` (repeatable, names match at any depth)", excluded.add)
+	flag.Func("e", "exclude a name or path `pattern` (repeatable, names match at any depth, e.g. -e '.*' skips hidden entries)", excluded.add)
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, `
 dirsize (v%s)
@@ -194,8 +194,9 @@ func (rules *exclusions) add(value string) error {
 
 // covers checks the input name and any path exclusions covering the input.
 func (rules exclusions) covers(input, absolutePath string) bool {
-	// Name globs only match entries within the requested scan.
-	if matchesGlob(rules.names, filepath.Base(input)) {
+	// Dot and dot-dot are directory aliases, so only path exclusions apply to them.
+	name := filepath.Base(input)
+	if name != "." && name != ".." && matchesGlob(rules.names, name) {
 		return true
 	}
 	for {

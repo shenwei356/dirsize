@@ -19,7 +19,7 @@ go install .
 ## Usage
 
 ```text
-dirsize (v1.4.0)
+dirsize (v1.3.0)
   Summarize size of directories and files in directories.
 
 Usage: dirsize [OPTION...] [DIR...]
@@ -29,7 +29,7 @@ Options:
   -V    print the version and exit
   -a    sort by Alphabet.
   -e pattern
-        exclude a name or path pattern (repeatable, names match at any depth)
+        exclude a name or path pattern (repeatable, names match at any depth, e.g. -e '.*' skips hidden entries)
   -k    use base 1000 instead of 1024
   -r    reverse order while sorting.
   -s    sort by Size. (default true)
@@ -49,6 +49,9 @@ separator match paths relative to the working directory unless they are absolute
 Shell globs support `*`, `?`, and character classes such as `[0-9]`. Quote globs
 like `-e '*.log'` so the shell passes them to `dirsize`. Matching directories
 are skipped with all their contents.
+
+Use `dirsize -e '.*'` to skip hidden files and directories at any depth
+while scanning the current directory.
 
 By default, symbolic links contribute only the size of the link itself. Use
 `-L` to count file targets and recurse into directory targets. Broken links and

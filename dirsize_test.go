@@ -126,6 +126,28 @@ func TestFolderSizeGlobExclusions(t *testing.T) {
 	}
 }
 
+func TestHiddenGlobKeepsDotDirectoryInputs(t *testing.T) {
+	var rules exclusions
+	if err := rules.add(".*"); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for _, input := range []string{".", "./", "..", "../", "nested/.."} {
+		if rules.covers(input, root) {
+			t.Errorf("hidden glob should allow directory alias %q", input)
+		}
+	}
+	if !rules.covers(".hidden", filepath.Join(root, ".hidden")) {
+		t.Error("hidden glob should exclude explicitly named hidden entries")
+	}
+	if err := rules.add(root); err != nil {
+		t.Fatal(err)
+	}
+	if !rules.covers("./", root) {
+		t.Error("explicit path exclusion should still apply to directory aliases")
+	}
+}
+
 func TestFolderSizeRejectsTrailingSeparatorOnFiles(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, []byte("data"), 0644); err != nil {
