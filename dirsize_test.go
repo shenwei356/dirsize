@@ -148,6 +148,35 @@ func TestHiddenGlobKeepsDotDirectoryInputs(t *testing.T) {
 	}
 }
 
+func TestFolderSizeHiddenDirectories(t *testing.T) {
+	root := t.TempDir()
+	const payload = "data"
+	for _, name := range []string{
+		".local/share/keep", ".local/share/skip", ".local/.config",
+		".hidden-file", "ordinary/.nested/file",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(payload), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	scanner := sizeScanner{hiddenDirsOnly: true}
+	if err := scanner.excluded.add("skip"); err != nil {
+		t.Fatal(err)
+	}
+	hidden := filepath.Join(root, ".local")
+	want := Item{".local", lstatSize(t, hidden) + lstatSize(t, filepath.Join(hidden, "share")) + 2*int64(len(payload)), true}
+	wantTotal := lstatSize(t, root) + want.Value
+	size, items, err := scanner.folderSize(root, true, root)
+	if err != nil || size != wantTotal || len(items) != 1 || items[0] != want {
+		t.Fatalf("hidden scan: got size %d, items %v, error %v; want size %d and %v", size, items, err, wantTotal, want)
+	}
+}
+
 func TestFolderSizeRejectsTrailingSeparatorOnFiles(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, []byte("data"), 0644); err != nil {

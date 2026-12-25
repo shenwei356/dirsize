@@ -3,6 +3,7 @@
 ## v1.3.0 (2026-12-25)
 
 - Add repeatable `-e` to exclude files and directory trees by name, path, or glob. Name patterns match at any depth (e.g. `-e '.*'` skips hidden entries). Use `-e ./name` to exclude only that path.
+- Add `-H` to list immediate hidden directories and count their contents.
 - Count symbolic links themselves by default. Use `-L` to follow their targets.
 - Count files even when their contents cannot be read.
 - Add `-V` to print the version.

@@ -28,6 +28,7 @@ var (
 	sortReverse    bool
 	base1000       bool
 	followLinks    bool
+	hiddenDirsOnly bool // Limit directory listings to immediate hidden subdirectories.
 	showVersion    bool
 	excluded       exclusions
 )
@@ -41,6 +42,7 @@ func init() {
 	flag.BoolVar(&showVersion, "V", false, "print the version and exit")
 	flag.BoolVar(&followLinks, "L", false, "follow symbolic links to files and directories (default: count only the link itself)")
 	flag.Func("e", "exclude a name or path `pattern` (repeatable, names match at any depth, e.g. -e '.*' skips hidden entries)", excluded.add)
+	flag.BoolVar(&hiddenDirsOnly, "H", false, "list only immediate hidden directories and count their contents")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, `
 dirsize (v%s)
@@ -76,7 +78,7 @@ func main() {
 		f = Bytes
 	}
 
-	scanner := sizeScanner{excluded: excluded, followLinks: followLinks}
+	scanner := sizeScanner{excluded: excluded, followLinks: followLinks, hiddenDirsOnly: hiddenDirsOnly}
 	for _, arg := range dirs {
 		if strings.HasPrefix(arg, "-") {
 			continue
@@ -234,10 +236,11 @@ func matchesGlob(patterns []string, value string) bool {
 	return false
 }
 
-// sizeScanner controls path exclusions and symbolic-link traversal.
+// sizeScanner controls entry selection and symbolic-link traversal.
 type sizeScanner struct {
-	excluded    exclusions
-	followLinks bool
+	excluded       exclusions
+	followLinks    bool
+	hiddenDirsOnly bool // Filter immediate entries while collecting the listing.
 }
 
 // FolderSize returns the total and optionally the immediate entries of a path.
@@ -314,9 +317,14 @@ func (scanner sizeScanner) scan(path, absolutePath string, file os.FileInfo, lis
 	}
 	excludedNames := scanner.excluded.byParent[absolutePath]
 	hasPathGlobs := scanner.excluded.hasPathGlobs()
+	hiddenDirsOnly := scanner.hiddenDirsOnly && listing != nil
 	size := file.Size()
 	for _, entry := range entries {
 		name := entry.Name()
+		if hiddenDirsOnly && (!strings.HasPrefix(name, ".") ||
+			!(entry.IsDir() || scanner.followLinks && entry.Type()&os.ModeSymlink != 0)) {
+			continue
+		}
 		if _, ok := excludedNames[name]; ok || matchesGlob(scanner.excluded.names, name) {
 			continue
 		}
@@ -340,6 +348,10 @@ func (scanner sizeScanner) scan(path, absolutePath string, file os.FileInfo, lis
 		childSize, childIsDir, err := scanner.scan(childPath, absoluteChild, child, nil, ancestors)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			continue
+		}
+		// A hidden symbolic link may resolve to a regular file.
+		if hiddenDirsOnly && !childIsDir {
 			continue
 		}
 		size += childSize
