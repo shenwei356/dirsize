@@ -23,17 +23,19 @@ var (
 	sortBySize     bool
 	sortReverse    bool
 	base1000       bool
+	excluded       = make(excludedPaths)
 )
 
-// Parse arguments and show usage.
+// Register options and usage.
 func init() {
 	flag.BoolVar(&sortByAlphabet, "a", false, "sort by Alphabet.")
 	flag.BoolVar(&sortBySize, "s", true, "sort by Size.")
 	flag.BoolVar(&sortReverse, "r", false, "reverse order while sorting.")
 	flag.BoolVar(&base1000, "k", false, "use base 1000 instead of 1024")
+	flag.Func("e", "exclude `path` and its descendants, relative to the working directory (repeatable)", excluded.add)
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, `
-dirsize (v1.2.2)
+dirsize (v1.3.0)
   Summarize size of directories and files in directories.
 
 Usage: dirsize [OPTION...] [DIR...]
@@ -47,10 +49,10 @@ Author: Wei Shen (shenwei356@gmail.com)
 
 `)
 	}
-	flag.Parse()
 }
 
 func main() {
+	flag.Parse()
 	dirs := flag.Args()
 	if len(dirs) == 0 {
 		dirs = append(dirs, "./")
@@ -65,13 +67,25 @@ func main() {
 		if strings.HasPrefix(arg, "-") {
 			continue
 		}
+		var absoluteDir string
+		if len(excluded) > 0 {
+			var err error
+			absoluteDir, err = filepath.Abs(arg)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				continue
+			}
+			if excluded.covers(absoluteDir) {
+				continue
+			}
+		}
 		// Check file existence
 		_, err := os.Stat(arg)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			continue
 		}
-		size, info, err := FolderSize(arg, true)
+		size, info, err := excluded.folderSize(arg, true, absoluteDir)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -103,10 +117,49 @@ func main() {
 
 var blue = color.New(color.FgBlue).SprintFunc()
 
+// excludedPaths groups excluded basenames by their cleaned absolute parent paths.
+type excludedPaths map[string]map[string]struct{}
+
+// add registers one path from the command line.
+func (paths excludedPaths) add(path string) error {
+	if path == "" {
+		return errors.New("empty exclusion path")
+	}
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	parent := filepath.Dir(absolutePath)
+	if paths[parent] == nil {
+		paths[parent] = make(map[string]struct{})
+	}
+	paths[parent][filepath.Base(absolutePath)] = struct{}{}
+	return nil
+}
+
+// covers reports whether an explicit input or one of its ancestors is excluded.
+func (paths excludedPaths) covers(absolutePath string) bool {
+	for {
+		parent := filepath.Dir(absolutePath)
+		if _, ok := paths[parent][filepath.Base(absolutePath)]; ok {
+			return true
+		}
+		if parent == absolutePath {
+			return false
+		}
+		absolutePath = parent
+	}
+}
+
 // FolderSize gets total size of files in a directory,
 // and stores the sizes of first level
 // directories and files in a key-value list.
 func FolderSize(dirname string, firstLevel bool) (int64, []Item, error) {
+	return excludedPaths(nil).folderSize(dirname, firstLevel, "")
+}
+
+// folderSize walks a root that has already been checked against the exclusions.
+func (paths excludedPaths) folderSize(dirname string, firstLevel bool, absoluteDir string) (int64, []Item, error) {
 	var size int64 = 0
 	var info []Item
 	if firstLevel {
@@ -144,16 +197,26 @@ func FolderSize(dirname string, firstLevel bool) (int64, []Item, error) {
 		return 0, nil, errors.New("read directory error: " + dirname)
 	}
 
+	// Look up exclusions for this directory once, then compare entry names.
+	excludedNames := paths[absoluteDir]
 	for _, file := range files {
-		if file.Name() == "." || file.Name() == ".." {
+		name := file.Name()
+		if name == "." || name == ".." {
 			continue
 		}
-		fileFullPath := filepath.Join(dirname, file.Name())
+		if _, ok := excludedNames[name]; ok {
+			continue
+		}
+		fileFullPath := filepath.Join(dirname, name)
 
 		// file or dir judgement could reduce the compute complexity
 		// file is not worthing call FolderSize
 		if file.IsDir() {
-			size1, _, err := FolderSize(fileFullPath, false)
+			var absoluteChild string
+			if absoluteDir != "" {
+				absoluteChild = filepath.Join(absoluteDir, name)
+			}
+			size1, _, err := paths.folderSize(fileFullPath, false, absoluteChild)
 			if err != nil {
 				// skip this directory
 				fmt.Fprintf(os.Stderr, "read permission denied (dir): %s\n", fileFullPath)
@@ -161,7 +224,7 @@ func FolderSize(dirname string, firstLevel bool) (int64, []Item, error) {
 			}
 			size += size1
 			if firstLevel {
-				info = append(info, Item{file.Name(), size1, true})
+				info = append(info, Item{name, size1, true})
 			}
 		} else {
 			mode := file.Type().Perm()
@@ -197,7 +260,7 @@ func FolderSize(dirname string, firstLevel bool) (int64, []Item, error) {
 			size1 := fi.Size()
 			size += size1
 			if firstLevel {
-				info = append(info, Item{file.Name(), size1, false})
+				info = append(info, Item{name, size1, false})
 			}
 
 			// to avoid panic "open two many file"

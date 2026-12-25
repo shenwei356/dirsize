@@ -1,59 +1,72 @@
+# dirsize
+
+`dirsize` reports the total size of a directory and lists its immediate files
+and subdirectories with their sizes. Each subdirectory's size includes its
+contents recursively.
+
+## Installation
+
+Download a prebuilt binary from [GitHub Releases](https://github.com/shenwei356/dirsize/releases).
+
+To install from source with Go 1.26.0 or later:
+
+```bash
+git clone https://github.com/shenwei356/dirsize.git
+cd dirsize
+go install .
+```
+
+## Usage
+
+```text
+dirsize (v1.3.0)
+  Summarize size of directories and files in directories.
+
+Usage: dirsize [OPTION...] [DIR...]
+
+Options:
+  -a    sort by Alphabet.
+  -e path
+        exclude path and its descendants, relative to the working directory (repeatable)
+  -k    use base 1000 instead of 1024
+  -r    reverse order while sorting.
+  -s    sort by Size. (default true)
+
+  Site: https://github.com/shenwei356/dirsize
+Author: Wei Shen (shenwei356@gmail.com)
+```
+
+Place options before directory paths. With no arguments, `dirsize` summarizes
+the current directory. Repeat `-e` to exclude multiple paths and their descendants.
+
+## Example
+
+Run from this project's root directory:
+
+```bash
 dirsize
-========
+```
 
-Command tool for summarizing size of directories and files in directories.
-dirsize is wiritten in [golang](http://golang.org).
+```text
+./: 25.61 MiB (26,854,332)
+ 13.15 MiB      .git
+ 10.42 MiB      binaries
+  2.03 MiB      dirsize
+  7.53 KiB      dirsize.go
+  2.63 KiB      bytes.go
+  1.70 KiB      dirsize_test.go
+  1.58 KiB      README.md
+  1.07 KiB      LICENSE
+  1.00 KiB      packaging.sh
+     847 B      go.sum
+     483 B      .gitattributes
+     283 B      .gitignore
+     281 B      go.mod
+      40 B      .codex
+      40 B      .aws
+      40 B      .agents
+```
 
-Install
--------
+## License
 
-[Download](https://github.com/shenwei356/dirsize/releases)
-
-This package is "go-gettable", just:
-
-    go get github.com/shenwei356/dirsize
-    go install github.com/shenwei356/dirsize
-
-Usage
------
-    
-    Usage: dirsize [OPTION]... [DIR]...
-
-    Summarize size of directories and files in directories.
-
-    OPTION:
-      -a=false: sort by Alphabet.
-      -r=false: sort by Size.
-      -s=true: reverse order while sorting.
-
-Example
--------
-    
-    dirsize -s -r .
-
-Result:
-
-    .:   2.40 MB
-    483.00  B	.gitattributes
-      1.07 KB	LICENSE
-      1.15 KB	README.md
-      1.92 KB	.gitignore
-      2.76 KB	main.go
-      1.02 MB	.git
-      1.37 MB	dirsize.exe
-
-Have a Try
-----------
-You can compile by yourself or just download the executable files immediately.
-
-
-Attention
----------
-The ouput text is encoded in UTF-8. For those who use none-utf8 shell, 
-redirecting to a temporary file is an easy solution.
-
-    dirsize -s -r . > tmp.txt
-      
-Copyright (c) 2013, Wei Shen (shenwei356@gmail.com)
-
-[MIT License](https://github.com/shenwei356/dirsize/blob/master/LICENSE)
+[MIT](LICENSE)
