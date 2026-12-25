@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.4.0 (2026-12-25)
+
+- Match bare `-e` names at any depth. Prefix a relative path with `./` to exclude only that path.
+- Add `-V` to print the version and exit.
+
 ## v1.3.0 (2026-12-25)
 
 - Add repeatable `-e` to exclude files and directory trees by path or shell glob.

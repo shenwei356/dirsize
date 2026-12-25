@@ -19,12 +19,16 @@ import (
 	"github.com/fatih/color"
 )
 
+// version is the version shown in command help and by -V.
+const version = "1.4.0"
+
 var (
 	sortByAlphabet bool
 	sortBySize     bool
 	sortReverse    bool
 	base1000       bool
 	followLinks    bool
+	showVersion    bool
 	excluded       exclusions
 )
 
@@ -34,16 +38,17 @@ func init() {
 	flag.BoolVar(&sortBySize, "s", true, "sort by Size.")
 	flag.BoolVar(&sortReverse, "r", false, "reverse order while sorting.")
 	flag.BoolVar(&base1000, "k", false, "use base 1000 instead of 1024")
+	flag.BoolVar(&showVersion, "V", false, "print the version and exit")
 	flag.BoolVar(&followLinks, "L", false, "follow symbolic links to files and directories (default: count only the link itself)")
-	flag.Func("e", "exclude a path or shell `glob` and its descendants (repeatable)", excluded.add)
+	flag.Func("e", "exclude a name or path `pattern` (repeatable, names match at any depth)", excluded.add)
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, `
-dirsize (v1.3.0)
+dirsize (v%s)
   Summarize size of directories and files in directories.
 
 Usage: dirsize [OPTION...] [DIR...]
 
-`)
+`, version)
 		fmt.Fprintln(os.Stderr, "Options:")
 		flag.PrintDefaults()
 		fmt.Fprintln(os.Stderr, "\nHard-linked files are counted once per path.")
@@ -57,6 +62,10 @@ Author: Wei Shen (shenwei356@gmail.com)
 
 func main() {
 	flag.Parse()
+	if showVersion {
+		fmt.Println("dirsize", version)
+		return
+	}
 	dirs := flag.Args()
 	if len(dirs) == 0 {
 		dirs = append(dirs, "./")
@@ -134,19 +143,22 @@ func (rules exclusions) hasPathGlobs() bool {
 	return len(rules.absoluteGlobs) > 0 || len(rules.relativeGlobs) > 0
 }
 
-// add registers an exact path or shell glob from the command line.
+// add registers a name or path pattern from the command line.
 func (rules *exclusions) add(value string) error {
 	if value == "" {
 		return errors.New("empty exclusion path")
 	}
 	pattern := filepath.ToSlash(value)
-	if strings.ContainsAny(pattern, `*?[\`) {
+	volume := filepath.VolumeName(value)
+	// Dot and dot-dot still identify paths even without a separator.
+	namePattern := volume == "" && !strings.Contains(pattern, "/") && value != "." && value != ".."
+	if namePattern || strings.ContainsAny(pattern, `*?[\`) {
 		if _, err := path.Match(pattern, ""); err != nil {
 			return fmt.Errorf("invalid exclusion glob %q: %w", value, err)
 		}
-		if !strings.Contains(pattern, "/") && filepath.VolumeName(value) == "" {
+		if namePattern {
 			rules.names = append(rules.names, pattern)
-		} else if filepath.VolumeName(value) != "" || strings.HasPrefix(pattern, "/") {
+		} else if volume != "" || strings.HasPrefix(pattern, "/") {
 			absolutePath, err := filepath.Abs(value)
 			if err != nil {
 				return err

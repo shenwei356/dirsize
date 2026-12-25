@@ -13,7 +13,7 @@ func TestFolderSizeExclusions(t *testing.T) {
 	workdir := t.TempDir()
 	t.Chdir(workdir)
 	root := filepath.Join(workdir, "project")
-	for _, name := range []string{"cache/data", "cache-backup/data", "nested/skip,data", "nested/keep", "report"} {
+	for _, name := range []string{"cache/data", "cache-backup/data", "nested/skip,data", "nested/keep", "nested/report", "report"} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
@@ -24,7 +24,7 @@ func TestFolderSizeExclusions(t *testing.T) {
 	}
 
 	var paths exclusions
-	for _, path := range []string{"./project/cache/", filepath.Join(root, "nested", "skip,data"), "project/report"} {
+	for _, path := range []string{"./project/cache/", filepath.Join(root, "nested", "skip,data"), "./project/report"} {
 		if err := paths.add(path); err != nil {
 			t.Fatal(err)
 		}
@@ -51,12 +51,12 @@ func TestFolderSizeExclusions(t *testing.T) {
 		t.Fatalf("got items %v, want cache-backup and nested", items)
 	}
 	wantTotal := rootInfo.Size()
-	for i, name := range []string{"cache-backup", "nested"} {
-		info, err := os.Stat(filepath.Join(root, name))
+	for i, want := range []Item{{"cache-backup", 4, true}, {"nested", 8, true}} {
+		info, err := os.Stat(filepath.Join(root, want.Key))
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := Item{name, info.Size() + int64(len("data")), true}
+		want.Value += info.Size()
 		if items[i] != want {
 			t.Errorf("got item %+v, want %+v", items[i], want)
 		}
@@ -77,6 +77,7 @@ func TestFolderSizeGlobExclusions(t *testing.T) {
 	for _, name := range []string{
 		".hidden.log", "nested/run.log", "nested/cache1/data", "nested/cache12/data",
 		"nested/absolute.tmp", "nested/keep.tmp", "nested/report1.bak", "report2.bak",
+		"kcore", "nested/kcore/data", "nested/kcore-backup",
 	} {
 		file := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
@@ -88,7 +89,7 @@ func TestFolderSizeGlobExclusions(t *testing.T) {
 	}
 
 	var rules exclusions
-	for _, pattern := range []string{"*.log", "cache?", "./project/*/report[0-9].bak", filepath.Join(root, "*", "abs*.tmp")} {
+	for _, pattern := range []string{"kcore", "*.log", "cache?", "./project/*/report[0-9].bak", filepath.Join(root, "*", "abs*.tmp")} {
 		if err := rules.add(pattern); err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +111,7 @@ func TestFolderSizeGlobExclusions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNested := Item{"nested", lstatSize(t, filepath.Join(root, "nested")) + lstatSize(t, filepath.Join(root, "nested", "cache12")) + 8, true}
+	wantNested := Item{"nested", lstatSize(t, filepath.Join(root, "nested")) + lstatSize(t, filepath.Join(root, "nested", "cache12")) + 12, true}
 	wantReport := Item{"report2.bak", 4, false}
 	wantTotal := lstatSize(t, root) + wantNested.Value + wantReport.Value
 	if size != wantTotal || len(items) != 2 || items[0] != wantNested || items[1] != wantReport {
